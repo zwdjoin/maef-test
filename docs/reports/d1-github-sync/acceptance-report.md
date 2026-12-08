@@ -20,9 +20,11 @@
 | PR #1 文件 | 仅 `knowledge/topics/TEST-DOC-001.md`，60 行新增 |
 | PR #2 | CLOSED / Draft / 未合并；head `7980cdf468605c97f771760d955f7f7e6abf8cd0` |
 | `test/d1-ref-concurrency` | `9ff1f6f84c5f2dd6ffa5a580a9b1de825f1ae9e3` |
-| `test/d1-c-acceptance-report` | 报告提交前仍指向 main SHA；本报告仅写入该测试分支 |
+| `test/d1-c-acceptance-report` | 报告与离线 MockTransport 测试仅写入该测试分支 |
 
 主线中不存在主题文档；该文档只在 PR #1 的测试分支。PR #1 保持 OPEN / Draft，PR #2 保持 CLOSED / 未合并。没有合并测试分支到 main。
+
+PR #1 描述已在 2026-12-08 更新，并回读确认与本报告一致：Git 原生 lease 与独立 Agent 冷启动恢复为 VERIFIED；GitHub connector expected SHA 为 UNKNOWN；权限拒绝及真实网络故障保持 NOT_TESTED；离线 Mock HTTP 测试结果单独标注，不作为 MAEF/Connector 实测。PR 状态仍为 OPEN / Draft。
 
 ## 验证结果
 
@@ -36,8 +38,8 @@
 | GitHub connector expected SHA | UNKNOWN | `github_update_ref` 对旧 expected SHA 返回内部 `GithubGraphQLAPIError: Something went wrong`，不是明确的 stale SHA 拒绝。两次回读确认 ref 未变化；不能据此认定 connector 的 CAS 已通过或 API 不支持。 |
 | 重复创建/幂等性 | PARTIAL | 已存在路径的重复 create 返回 HTTP 422；文件 blob SHA 和 ref 保持不变，没有覆盖或重复文件。安全重试需要先读取远端状态；create API 本身不提供幂等成功响应。 |
 | 部分成功后的核对 | PARTIAL | connector 创建了 Writer B 的 Git 对象，但 ref 更新报内部错误；回读确认分支没有改变。证明应先回读，不证明超时、5xx 或响应丢失后的所有恢复路径。 |
-| 权限不足 | NOT_TESTED | 当前连接身份权限查询为 admin；未发现/提供只读测试身份。没有尝试撤销权限或伪造拒绝结果。 |
-| 网络故障注入 | NOT_TESTED | 未对 GitHub 进行超时、5xx、断连或请求成功但响应丢失注入。 |
+| 权限不足 | NOT_TESTED | 已确认连接身份 `zwdjoin` 对仓库为 admin；没有已授权的只读身份可用。未尝试撤销权限或伪造拒绝结果。 |
+| 网络故障（本地模型） | VERIFIED（隔离 MockTransport） | 新增 `tests/d1c_mock/test_github_sync_recovery.py`，9 项离线协议模型测试通过。它验证测试客户端策略，不验证 MAEF runtime 或 GitHub connector 的真实网络行为。真实网络故障注入仍 NOT_TESTED。 |
 | 独立冷启动恢复 | VERIFIED（独立 Agent） | 无历史聊天上下文的独立 MAEF Agent 直接读取仓库、主题文档及 PR；另一独立 Reviewer 对照 GitHub 实况复核，恢复事实一致。Codex CLI 单独冷启动因只读环境无法初始化 app-server，故 CLI 宿主路径仍未验证。 |
 
 ### Ref 并发测试对象
@@ -76,6 +78,32 @@ Writer B 失败后读取最新 Head；未执行强推，也未丢失 Writer A �
 
 本轮所有远端写入均限于授权的测试仓库分支和 PR #1 评论/记录；没有修改 main、PR #1 的主题文件、PR #2、仓库权限、正式项目或 MAEF。PR #1/#2 未合并。
 
+## 本轮剩余场景：离线 MockTransport 实测
+
+新增测试脚本：`tests/d1c_mock/test_github_sync_recovery.py`。它使用 Python 标准库实现的内存 Mock HTTP Transport 和状态模型模拟 GitHub Contents / Pull Request API；不增加第三方依赖，没有访问真实 GitHub，也没有运行 MAEF runtime 或修改其代码。
+
+执行命令：`python -m unittest discover -s tests/d1c_mock -v`
+
+结果：**9 tests passed**（Python 3.12.14；只使用标准库）。测试记录如下：
+
+| 场景 | 模拟结果 | 请求与恢复行为 | 结论 |
+|---|---|---|---|
+| 写前超时 | PUT 前抛 ReadTimeout，回读未找到目标内容 | 单次 PUT，回读后返回 UNKNOWN，不盲目重发 | VERIFIED（策略模型） |
+| HTTP 500 | 首次返回 500，回读未见写入 | 有界重试一次，第二次成功；PUT 共 2 次 | VERIFIED（策略模型） |
+| HTTP 503 | 连续两次返回 503 | 两次 PUT 后停止，内容仍不存在 | VERIFIED（策略模型） |
+| 写前连接中断 | PUT 前 ConnectError，回读未找到内容 | 单次 PUT，回读后返回 UNKNOWN | VERIFIED（策略模型） |
+| 写入成功、响应丢失 | Mock 服务端已写入后抛 ReadTimeout | 回读内容和 SHA，确认成功；只发 1 次 PUT | VERIFIED（策略模型） |
+| 文件写成功、PR 更新失败 | 文件先成功；PR PATCH 首次 503 | 恢复时文件内容命中而跳过重复 PUT；找到原 PR 后更新成功；只有一个活动 PR | VERIFIED（策略模型） |
+| 创建 PR 成功、响应丢失 | 服务端创建 PR 后客户端超时 | 回查同分支开放 PR，复用原 PR；POST 共 1 次 | VERIFIED（策略模型） |
+| 重复提交相同文档 | 第二次请求内容相同 | GET 比较后跳过 PUT，blob SHA 不变 | VERIFIED（策略模型） |
+| 远端已更新 | 模拟远端 blob SHA 与旧快照不同 | 旧 SHA PUT 返回 409；回读保留远端内容 | VERIFIED（策略模型） |
+
+以上通过结果只适用于新增的离线协议模型。它证明测试模型中的回读、幂等和有界重试断言成立，不证明真实 Connector 具有相同行为。
+
+## 权限身份核对
+
+GitHub 当前认证身份为 `zwdjoin`，仓库协作者权限查询返回 `admin`。本轮没有发现或取得另一个已授权只读身份，因此没有执行写入拒绝测试。没有修改仓库权限、没有创建测试账号、没有用 Mock 403 替代真实拒绝。真实权限边界保持 **NOT_TESTED**。
+
 ## 适用结论与建议
 
 1. **GitHub 原生 Git lease 足以提供 Ref 级旧 Head 防覆盖保护**，本次 sibling commit 测试实际得到 `stale info` 拒绝；不需要因此新增 MAEF 状态系统。
@@ -87,4 +115,4 @@ Writer B 失败后读取最新 Head；未执行强推，也未丢失 Writer A �
 
 ## 变更记录
 
-本报告存于独立测试分支 `test/d1-c-acceptance-report`。它不改变测试主题、正式需求、授权、PR 合并状态或 main。报告提交后应在 PR #1 添加指向本报告的验证记录；PR #1 仍保持 OPEN / Draft。
+本报告及离线 MockTransport 测试存于独立测试分支 `test/d1-c-acceptance-report`。PR #1 描述已更新以匹配本报告：Ref lease 和独立 Agent 恢复为已验证；只读身份拒绝仍未测试；本地网络测试明确标为模拟，不冒充 Connector/MAEF 实测。PR #1 仍保持 OPEN / Draft。报告分支不改变测试主题、正式需求、授权、PR 合并状态或 main。
