@@ -256,6 +256,7 @@ class D1CMockRecoveryTests(unittest.TestCase):
         self.assertEqual(self.client.ensure_doc("topic v1"), "VERIFIED_AFTER_RESPONSE_LOSS")
         self.assertEqual(self.mock.calls[("PUT", f"/contents/{DOC_PATH}")], 1)
         self.assertEqual(self.mock.doc.content, "topic v1")
+        self.assertEqual(self.mock.doc.sha, blob_sha("topic v1"))
 
     def test_file_success_pr_failure_then_resume_preserves_file(self) -> None:
         self.assertEqual(self.client.ensure_doc("topic v1"), "WRITTEN")
@@ -297,6 +298,7 @@ class D1CMockRecoveryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         latest = self.client.read_doc()
         self.assertEqual(latest.content, "remote writer v2")
+        self.assertEqual(latest.sha, blob_sha("remote writer v2"))
         self.assertNotEqual(latest.content, "stale overwrite")
 
 

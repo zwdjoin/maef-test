@@ -88,15 +88,15 @@ Writer B 失败后读取最新 Head；未执行强推，也未丢失 Writer A �
 
 | 场景 | 模拟结果 | 请求与恢复行为 | 结论 |
 |---|---|---|---|
-| 写前超时 | PUT 前抛 ReadTimeout，回读未找到目标内容 | 单次 PUT，回读后返回 UNKNOWN，不盲目重发 | VERIFIED（策略模型） |
+| 写前超时 | PUT 前模拟 timeout，回读未找到目标内容 | 单次 PUT，回读后返回 UNKNOWN，不盲目重发 | VERIFIED（策略模型） |
 | HTTP 500 | 首次返回 500，回读未见写入 | 有界重试一次，第二次成功；PUT 共 2 次 | VERIFIED（策略模型） |
 | HTTP 503 | 连续两次返回 503 | 两次 PUT 后停止，内容仍不存在 | VERIFIED（策略模型） |
-| 写前连接中断 | PUT 前 ConnectError，回读未找到内容 | 单次 PUT，回读后返回 UNKNOWN | VERIFIED（策略模型） |
-| 写入成功、响应丢失 | Mock 服务端已写入后抛 ReadTimeout | 回读内容和 SHA，确认成功；只发 1 次 PUT | VERIFIED（策略模型） |
+| 写前连接中断 | PUT 前模拟连接中断，回读未找到内容 | 单次 PUT，回读后返回 UNKNOWN | VERIFIED（策略模型） |
+| 写入成功、响应丢失 | Mock 服务端已写入后模拟响应超时 | 回读内容及预期 blob SHA 均匹配；只发 1 次 PUT | VERIFIED（策略模型） |
 | 文件写成功、PR 更新失败 | 文件先成功；PR PATCH 首次 503 | 恢复时文件内容命中而跳过重复 PUT；找到原 PR 后更新成功；只有一个活动 PR | VERIFIED（策略模型） |
 | 创建 PR 成功、响应丢失 | 服务端创建 PR 后客户端超时 | 回查同分支开放 PR，复用原 PR；POST 共 1 次 | VERIFIED（策略模型） |
 | 重复提交相同文档 | 第二次请求内容相同 | GET 比较后跳过 PUT，blob SHA 不变 | VERIFIED（策略模型） |
-| 远端已更新 | 模拟远端 blob SHA 与旧快照不同 | 旧 SHA PUT 返回 409；回读保留远端内容 | VERIFIED（策略模型） |
+| 远端已更新 | 模拟远端 blob SHA 与旧快照不同 | 旧 SHA PUT 返回 409；回读保留远端内容及其 blob SHA | VERIFIED（策略模型） |
 
 以上通过结果只适用于新增的离线协议模型。它证明测试模型中的回读、幂等和有界重试断言成立，不证明真实 Connector 具有相同行为。
 
