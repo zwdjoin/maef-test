@@ -255,8 +255,9 @@ class D1CMockRecoveryTests(unittest.TestCase):
         self.mock.inject("PUT", f"/contents/{DOC_PATH}", "timeout_after")
         self.assertEqual(self.client.ensure_doc("topic v1"), "VERIFIED_AFTER_RESPONSE_LOSS")
         self.assertEqual(self.mock.calls[("PUT", f"/contents/{DOC_PATH}")], 1)
-        self.assertEqual(self.mock.doc.content, "topic v1")
-        self.assertEqual(self.mock.doc.sha, blob_sha("topic v1"))
+        observed = self.client.read_doc()
+        self.assertEqual(observed.content, "topic v1")
+        self.assertEqual(observed.sha, blob_sha("topic v1"))
 
     def test_file_success_pr_failure_then_resume_preserves_file(self) -> None:
         self.assertEqual(self.client.ensure_doc("topic v1"), "WRITTEN")
